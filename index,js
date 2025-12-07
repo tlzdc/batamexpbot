@@ -1,0 +1,130 @@
+import { Telegraf } from "telegraf";
+import axios from "axios";
+
+// -------------------------------
+// HARDCODED CREDENTIALS
+// -------------------------------
+const BOT_TOKEN = 8505773602:AAEeQqdOUwKWk9As9q-uI5s3QOyClQsVnL4
+const GAS_URL = https://script.google.com/macros/s/AKfycby0u7ylgoceVySWaQlJY7jesS4qvabHm2GH-MmW5SKdDsxUlMwgcyAH0tW2on69IjmP/exec
+
+// -------------------------------
+// Category Detection
+// -------------------------------
+const categoryKeywords = {
+  food: ["food", "lunch", "dinner", "eat", "meal", "cafe", "restaurant"],
+  grab: ["grab", "taxi", "transport", "car", "ride"],
+  grabfood: ["grabfood", "delivery"],
+  shopping: ["shop", "clothes", "uniqlo", "daiso"],
+  drinks: ["drink", "coffee", "tea", "bbt", "bubbletea", "juice", "alcohol"],
+  gifts: ["gift", "present"],
+};
+
+function detectCategory(text) {
+  text = text.toLowerCase();
+  for (const [category, words] of Object.entries(categoryKeywords)) {
+    if (words.some((w) => text.includes(w))) return category;
+  }
+  return "others";
+}
+
+// -------------------------------
+// Smart Parser
+// -------------------------------
+function parseExpense(text) {
+  const parts = text.trim().split(/\s+/);
+
+  if (parts.length < 2) {
+    return { error: "❌ Please include at least: item + amount." };
+  }
+
+  const item = parts[0];
+  const amount = parseFloat(parts[1]);
+  if (isNaN(amount)) return { error: "❌ Amount must be a number." };
+
+  const paidBy = parts[2] || "tzeling";
+  const forWho = parts[3] || "tzeling";
+  const method = parts[4] || "card";
+
+  const category = detectCategory(text);
+
+  return { item, amount, paidBy, forWho, method, category };
+}
+
+// -------------------------------
+// Telegram Bot
+// -------------------------------
+const bot = new Telegraf(BOT_TOKEN);
+
+// TEXT INPUT
+bot.on("text", async (ctx) => {
+  const parsed = parseExpense(ctx.message.text);
+
+  if (parsed.error) return ctx.reply(parsed.error);
+
+  await axios.post(GAS_URL, parsed);
+
+  ctx.reply(
+    `🧾 *Recorded!*\n\n` +
+      `*Item:* ${parsed.item}\n` +
+      `*Amount:* $${parsed.amount}\n` +
+      `*Paid by:* ${parsed.paidBy}\n` +
+      `*For:* ${parsed.forWho}\n` +
+      `*Method:* ${parsed.method}\n` +
+      `*Category:* ${parsed.category}`,
+    { parse_mode: "Markdown" }
+  );
+});
+
+// -------------------------------
+// FREE Voice-To-Text
+// -------------------------------
+bot.on("voice", async (ctx) => {
+  const voice = ctx.message.voice;
+
+  if (voice.transcription) {
+    return handleVoiceTranscription(ctx, voice.transcription.text);
+  }
+
+  const fileId = voice.file_id;
+  try {
+    const resp = await axios.get(
+      `https://api.telegram.org/bot${BOT_TOKEN}/getFile`,
+      { params: { file_id: fileId } }
+    );
+
+    return ctx.reply("🎤 Voice message received! Transcription will appear if supported.");
+  } catch (err) {
+    return ctx.reply("❌ Unable to process voice message.");
+  }
+});
+
+async function handleVoiceTranscription(ctx, text) {
+  if (!text) return ctx.reply("❌ Could not hear anything.");
+
+  const parsed = parseExpense(text);
+  if (parsed.error) return ctx.reply(parsed.error);
+
+  await axios.post(GAS_URL, parsed);
+
+  ctx.reply(
+    `🎤 *Voice Recorded & Transcribed!*\n\n` +
+      `*Heard:* ${text}\n\n` +
+      `*Item:* ${parsed.item}\n` +
+      `*Amount:* $${parsed.amount}\n` +
+      `*Paid by:* ${parsed.paidBy}\n` +
+      `*For:* ${parsed.forWho}\n` +
+      `*Method:* ${parsed.method}\n` +
+      `*Category:* ${parsed.category}`,
+    { parse_mode: "Markdown" }
+  );
+}
+
+// -------------------------------
+// SUMMARY
+// -------------------------------
+bot.command("summary", async (ctx) => {
+  const res = await axios.get(GAS_URL + "?summary=1");
+  ctx.reply(res.data.text);
+});
+
+bot.launch();
